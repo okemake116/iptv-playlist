@@ -566,7 +566,7 @@ class MainTest(unittest.TestCase):
         if blocked is not None:
             with open(self.blocklist, 'w', encoding='utf-8') as f:
                 f.write('# test blocklist\n' + '\n'.join(blocked) + '\n')
-        unknown = set(lists) - {path for _, path, _ in bp.SOURCES}
+        unknown = set(lists) - {p for s in bp.SOURCES for p in (s[1], s[2]) if p}
         self.assertFalse(unknown, 'fixture paths not in SOURCES')
         checked = []
 
@@ -574,21 +574,34 @@ class MainTest(unittest.TestCase):
             checked.append(item)
             return statuses.get(item[2], 'ok')
 
+        def fake_fetch(url):
+            for base in (bp.FREE_TV_BASE, bp.IPTV_ORG_BASE):
+                if url.startswith(base):
+                    url = url[len(base):]
+                    break
+            return lists.get(url, '#EXTM3U\r\n')
+
         argv = ['build_playlist.py', self.out, '--blocklist', self.blocklist] + list(args)
         stdout = io.StringIO()
-        with mock.patch.object(bp, 'fetch', side_effect=lambda path: lists.get(path, '#EXTM3U\r\n')) as fetch, \
+        with mock.patch.object(bp, 'fetch', side_effect=fake_fetch) as fetch, \
                 mock.patch.object(bp, 'status', side_effect=fake_status), \
                 mock.patch.object(sys, 'argv', argv), \
                 contextlib.redirect_stdout(stdout):
             bp.main()
-        self.assertEqual(sorted(c.args[0] for c in fetch.call_args_list), sorted(p for _, p, _ in bp.SOURCES))
+        expected_urls = []
+        for s in bp.SOURCES:
+            if s[1]:
+                expected_urls.append(bp.FREE_TV_BASE + s[1])
+            if len(s) > 2 and s[2]:
+                expected_urls.append(bp.IPTV_ORG_BASE + s[2])
+        self.assertEqual(sorted(c.args[0] for c in fetch.call_args_list), sorted(expected_urls))
         with open(self.out, 'rb') as f:
             playlist = f.read().decode('utf-8')
         self.checked_items = checked
         return playlist, stdout.getvalue(), sorted({item[2] for item in checked})
 
     def test_group_title_is_rewritten(self):
-        # Inside a group channels are sorted by name (casefold), so Latin names come first.
+        # Tier 1 (Free-TV) preserves curated broadcaster order.
         lists = {'playlist_russia.m3u8': m3u(
             ['#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="Russia",Первый (576p)',
              'http://one.example/live.m3u8'],
@@ -600,12 +613,12 @@ class MainTest(unittest.TestCase):
         playlist, _, _ = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 tvg-id="Three.ru@SD" group-title="Россия",Three\n'
-                         'http://three.example/live.m3u8\n'
+                         '#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="Россия",Первый (576p)\n'
+                         'http://one.example/live.m3u8\n'
                          '#EXTINF:-1 tvg-id="Two.ru@SD" group-title="Россия",Two\n'
                          'http://two.example/live.m3u8\n'
-                         '#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="Россия",Первый (576p)\n'
-                         'http://one.example/live.m3u8\n')
+                         '#EXTINF:-1 tvg-id="Three.ru@SD" group-title="Россия",Three\n'
+                         'http://three.example/live.m3u8\n')
 
     def test_group_title_is_added_when_missing(self):
         lists = {'playlist_italy.m3u8': m3u(
@@ -664,7 +677,7 @@ class MainTest(unittest.TestCase):
         self.assertIn('  Босния и Герцеговина: 1\n', out)
 
     def test_source_group_filter(self):
-        custom_sources = [('Filtered', 'filtered.m3u8', bp.re.compile(r'Kids|Education|Documentary', bp.re.I))]
+        custom_sources = [('Filtered', 'filtered.m3u8', None, bp.re.compile(r'Kids|Education|Documentary', bp.re.I))]
         lists = {'filtered.m3u8': m3u(
             ['#EXTINF:-1 group-title="Kids",Kids', 'http://en.example/kids.m3u8'],
             ['#EXTINF:-1 group-title="Animation;Education",Edu', 'http://en.example/edu.m3u8'],
@@ -676,12 +689,12 @@ class MainTest(unittest.TestCase):
             playlist, _, checked = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Filtered",Doc\n'
-                         'http://en.example/doc.m3u8\n'
+                         '#EXTINF:-1 group-title="Filtered",Kids\n'
+                         'http://en.example/kids.m3u8\n'
                          '#EXTINF:-1 group-title="Filtered",Edu\n'
                          'http://en.example/edu.m3u8\n'
-                         '#EXTINF:-1 group-title="Filtered",Kids\n'
-                         'http://en.example/kids.m3u8\n')
+                         '#EXTINF:-1 group-title="Filtered",Doc\n'
+                         'http://en.example/doc.m3u8\n')
         self.assertNotIn('http://en.example/news.m3u8', checked)
         self.assertNotIn('http://en.example/nogroup.m3u8', checked)
 
@@ -721,15 +734,16 @@ class MainTest(unittest.TestCase):
                 'http://dead.example/a.m3u8': 'dead', 'http://geo2.example/a.m3u8': 'geo'}
 
     def test_default_mode_keeps_ok_and_geo(self):
+        # HTTP 200 ('ok') channels appear before 'geo' channels.
         playlist, out, _ = self.run_main(self.STATUS_LISTS, self.STATUSES)
         self.assertEqual(playlist,
                          HEADER +
+                         '#EXTINF:-1 group-title="Германия",Ok\n'
+                         'http://ok.example/a.m3u8\n'
                          '#EXTINF:-1 group-title="Германия",Geo\n'
                          'http://geo.example/a.m3u8\n'
                          '#EXTINF:-1 group-title="Германия",Geo 2\n'
-                         'http://geo2.example/a.m3u8\n'
-                         '#EXTINF:-1 group-title="Германия",Ok\n'
-                         'http://ok.example/a.m3u8\n')
+                         'http://geo2.example/a.m3u8\n')
         self.assertIn('ok 1, geo 2, dead 1 of 4 unique', out)
         self.assertIn('  Германия: 3\n', out)
 
@@ -780,6 +794,100 @@ class MainTest(unittest.TestCase):
                          'http://i.example/a.m3u8\n')
         self.assertLess(out.index('Россия: 1'), out.index('Босния и Герцеговина: 1'))
         self.assertLess(out.index('Босния и Герцеговина: 1'), out.index('Италия: 1'))
+
+    def test_two_tier_merge_dedup_and_ranking(self):
+        lists = {
+            'playlist_russia.m3u8': m3u(
+                ['#EXTINF:-1 tvg-id="One.ru" group-title="Russia",Первый канал', 'http://ftv.example/1tv.m3u8'],
+                ['#EXTINF:-1 tvg-id="NTV.ru" group-title="Russia",НТВ Ⓖ', 'http://ftv.example/ntv_geo.m3u8'],
+            ),
+            'ru.m3u': m3u(
+                ['#EXTINF:-1 tvg-id="Shop.ru" tvg-logo="https://i/s.png" group-title="Shop",Магазин (1080p)',
+                 'http://org.example/shop.m3u8'],
+                ['#EXTINF:-1 tvg-id="Edu.ru" tvg-logo="https://i/e.png" group-title="Education",Наука (1080p)',
+                 'http://org.example/edu.m3u8'],
+                ['#EXTINF:-1 tvg-id="Geo.ru" tvg-logo="https://i/g.png" group-title="General",Кино [Geo-blocked]',
+                 'http://org.example/geo_tag.m3u8'],
+                ['#EXTINF:-1 tvg-id="News720.ru" tvg-logo="https://i/n.png" group-title="News",Новости (720p)',
+                 'http://org.example/news720.m3u8'],
+                ['#EXTINF:-1 tvg-id="News1080.ru" tvg-logo="https://i/n.png" group-title="News",Новости (1080p)',
+                 'http://org.example/news1080.m3u8'],
+                # Duplicate of Free-TV Первый канал: Free-TV ok beats iptv-org ok.
+                ['#EXTINF:-1 tvg-id="One.ru" tvg-logo="https://i/1.png" group-title="General",Первый канал (1080p)',
+                 'http://org.example/1tv.m3u8'],
+                # Duplicate of Free-TV НТВ (geo): iptv-org ok beats Free-TV geo!
+                ['#EXTINF:-1 tvg-id="NTV.ru" tvg-logo="https://i/ntv.png" group-title="General",НТВ HD',
+                 'http://org.example/ntv_ok.m3u8'],
+            ),
+        }
+        statuses = {
+            'http://ftv.example/1tv.m3u8': 'ok',
+            'http://ftv.example/ntv_geo.m3u8': 'geo',
+            'http://org.example/shop.m3u8': 'ok',
+            'http://org.example/edu.m3u8': 'ok',
+            'http://org.example/geo_tag.m3u8': 'ok',
+            'http://org.example/news720.m3u8': 'ok',
+            'http://org.example/news1080.m3u8': 'ok',
+            'http://org.example/1tv.m3u8': 'ok',
+            'http://org.example/ntv_ok.m3u8': 'ok',
+        }
+        playlist, _, _ = self.run_main(lists, statuses)
+        urls = [u for _, _, u in bp.entries(playlist)]
+        self.assertEqual(urls, [
+            'http://ftv.example/1tv.m3u8',      # Free-TV ok first
+            'http://org.example/news1080.m3u8', # iptv-org Primary + 1080p (beats 720p duplicate)
+            'http://org.example/ntv_ok.m3u8',   # iptv-org ok beats Free-TV geo duplicate
+            'http://org.example/edu.m3u8',      # Niche category
+            'http://org.example/shop.m3u8',     # Low category (Shop)
+            'http://org.example/geo_tag.m3u8',  # [Geo-blocked] tag
+        ])
+
+    def test_pre_check_and_post_check_caps(self):
+        custom_sources = [('Тест', 'ftv.m3u8', 'org.m3u')]
+        ftv_entries = [['#EXTINF:-1 group-title="Test",FTV %d' % i, 'http://ftv/%d.m3u8' % i] for i in range(2)]
+        org_entries = (
+            [['#EXTINF:-1 group-title="Shop",Shop %d' % i, 'http://org/shop%d.m3u8' % i] for i in range(5)] +
+            [['#EXTINF:-1 tvg-id="G%d" tvg-logo="https://i/%d" group-title="General",Main %d (1080p)' % (i, i, i),
+              'http://org/main%d.m3u8' % i] for i in range(5)]
+        )
+        lists = {'ftv.m3u8': m3u(*ftv_entries), 'org.m3u': m3u(*org_entries)}
+        with mock.patch.object(bp, 'SOURCES', custom_sources), \
+                mock.patch.object(bp, 'MAX_IPTV_ORG_CANDIDATES', 4), \
+                mock.patch.object(bp, 'MAX_CHANNELS_PER_COUNTRY', 4):
+            playlist, _, checked = self.run_main(lists)
+        # Only 2 FTV + top 4 iptv-org (all Main, zero Shop) should be checked.
+        self.assertEqual(len(checked), 6)
+        self.assertTrue(all('shop' not in u for u in checked))
+        # Post-check cap limits output to 4 channels: 2 FTV + 2 top Main.
+        urls = [u for _, _, u in bp.entries(playlist)]
+        self.assertEqual(urls, ['http://ftv/0.m3u8', 'http://ftv/1.m3u8',
+                                'http://org/main0.m3u8', 'http://org/main1.m3u8'])
+
+
+class RankingHelpersTest(unittest.TestCase):
+
+    def test_normalize_name(self):
+        self.assertEqual(bp.normalize_name('Первый канал (1080p)'), 'первый канал')
+        self.assertEqual(bp.normalize_name('Das Erste Ⓖ'), 'das erste')
+        self.assertEqual(bp.normalize_name('Das Erste (720p) [Geo-blocked]'), 'das erste')
+        self.assertEqual(bp.normalize_name('НТВ HD'), 'нтв')
+        self.assertEqual(bp.normalize_name('BBC One [Not 24/7] (FHD)'), 'bbc one')
+        self.assertEqual(bp.normalize_name('HD'), 'hd')
+
+    def test_category_rank(self):
+        self.assertEqual(bp.category_rank('#EXTINF:-1 group-title="General",A'), 0)
+        self.assertEqual(bp.category_rank('#EXTINF:-1 group-title="Movies;Drama",A'), 0)
+        self.assertEqual(bp.category_rank('#EXTINF:-1 group-title="Education",A'), 1)
+        self.assertEqual(bp.category_rank('#EXTINF:-1 group-title="Animation;Kids;Religious",A'), 2)
+        self.assertEqual(bp.category_rank('#EXTINF:-1 group-title="Shop",A'), 2)
+        self.assertEqual(bp.category_rank('#EXTINF:-1 group-title="Undefined",A'), 2)
+        self.assertEqual(bp.category_rank('#EXTINF:-1,A'), 2)
+
+    def test_resolution_rank(self):
+        self.assertLess(bp.resolution_rank('A (2160p)'), bp.resolution_rank('A (1080p)'))
+        self.assertLess(bp.resolution_rank('A (1080p)'), bp.resolution_rank('A (720p)'))
+        self.assertLess(bp.resolution_rank('A (720p)'), bp.resolution_rank('A (576p)'))
+        self.assertEqual(bp.resolution_rank('A (576p)'), bp.resolution_rank('A'))
 
 
 if __name__ == '__main__':

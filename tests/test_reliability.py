@@ -56,8 +56,16 @@ class Runner:
             lists[sources[0][1]] += m3u(*FILLER)
             statuses.update((u, 'ok') for _, u in FILLER)
         out = io.StringIO()
+
+        def fake_fetch(u):
+            for base in (bp.FREE_TV_BASE, bp.IPTV_ORG_BASE):
+                if u.startswith(base):
+                    u = u[len(base):]
+                    break
+            return lists[u]
+
         with mock.patch.object(bp, 'SOURCES', sources), \
-                mock.patch.object(bp, 'fetch', lambda path: lists[path]), \
+                mock.patch.object(bp, 'fetch', fake_fetch), \
                 mock.patch.object(bp, 'check_all', lambda items: {u: statuses[u] for u in items}), \
                 mock.patch.dict(os.environ, {'GITHUB_ACTIONS': ''}), \
                 contextlib.redirect_stdout(out):
@@ -140,15 +148,15 @@ class SelectTest(unittest.TestCase):
     def item(group, name, u):
         return (group, '#EXTINF:-1 group-title="x",%s' % name, [], u)
 
-    def test_sorted_by_name_inside_group_groups_in_sources_order(self):
+    def test_order_preserves_curated_priority_and_groups_follow_sources_order(self):
         groups = [self.item('B', 'Zeta', 'z'), self.item('A', 'ТНТ', '1'), self.item('A', 'bravo', '2'),
-                  self.item('A', 'Alpha', '3'), self.item('A', 'Ёлка', '4'), self.item('A', 'абв', '5'),
-                  self.item('A', 'Беларусь', '6'), self.item('B', 'alpha', 'y')]
-        res = {g[3]: 'ok' for g in groups}
+                  self.item('A', 'Alpha', '3'), self.item('B', 'alpha', 'y')]
+        res = {'z': 'ok', '1': 'ok', '2': 'geo', '3': 'ok', 'y': 'ok'}
         picked = bp.select(groups, res, set(res), KEEP)
+        # Inside group A: ok channels in curated order first, then geo.
         self.assertEqual([(g, bp.channel_name(i)) for g, i, _, _ in picked],
-                         [('A', 'Alpha'), ('A', 'bravo'), ('A', 'абв'), ('A', 'Беларусь'), ('A', 'ТНТ'),
-                          ('A', 'Ёлка'), ('B', 'alpha'), ('B', 'Zeta')])
+                         [('A', 'ТНТ'), ('A', 'Alpha'), ('A', 'bravo'),
+                          ('B', 'Zeta'), ('B', 'alpha')])
 
     def test_duplicate_name_keeps_first_working(self):
         groups = [self.item('A', 'Kanal', 'first'), self.item('A', 'KANAL', 'second'),
@@ -156,11 +164,11 @@ class SelectTest(unittest.TestCase):
         res = {'first': 'ok', 'second': 'ok', 'third': 'ok'}
         self.assertEqual([g[3] for g in bp.select(groups, res, set(res), KEEP)], ['first'])
 
-    def test_duplicate_name_prefers_answering_over_grace(self):
+    def test_duplicate_name_prefers_ok_over_geo_over_grace(self):
         groups = [self.item('A', 'Kanal', 'flaky'), self.item('A', 'Kanal', 'good'),
                   self.item('A', 'Kanal', 'good2')]
         res = {'flaky': 'dead', 'good': 'geo', 'good2': 'ok'}
-        self.assertEqual([g[3] for g in bp.select(groups, res, set(res), KEEP)], ['good'])
+        self.assertEqual([g[3] for g in bp.select(groups, res, set(res), KEEP)], ['good2'])
 
     def test_duplicate_name_all_in_grace_keeps_first(self):
         groups = [self.item('A', 'Kanal', 'one'), self.item('A', 'Kanal', 'two')]
@@ -258,7 +266,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.r.urls(), [url('a')])
         self.assertEqual(self.r.fails(), {})
 
-    def test_header_has_epg_and_groups_are_sorted(self):
+    def test_header_has_epg_and_groups_follow_sources_order(self):
         sources = [('Русские', 'rus.m3u', None), ('Музыка', 'music.m3u', None)]
         lists = {'rus.m3u': m3u(('ТНТ', url(1)), ('2x2', url(2)), ('Карусель', url(3)), ('amedia', url(4))),
                  'music.m3u': m3u(('Zvezda', url(5)), ('Bridge', url(6)))}
@@ -267,9 +275,9 @@ class MainTest(unittest.TestCase):
             first = f.readline().rstrip('\n')
         self.assertEqual(first, '#EXTM3U url-tvg="%s"' % bp.EPG_URL)
         self.assertTrue(bp.EPG_URL.startswith('https://'))
-        self.assertEqual(self.r.names('Русские'), ['2x2', 'amedia', 'Карусель', 'ТНТ'])
-        self.assertEqual(self.r.names('Музыка'), ['Bridge', 'Zvezda'])
-        self.assertEqual(self.r.names(), ['2x2', 'amedia', 'Карусель', 'ТНТ', 'Bridge', 'Zvezda'])
+        self.assertEqual(self.r.names('Русские'), ['ТНТ', '2x2', 'Карусель', 'amedia'])
+        self.assertEqual(self.r.names('Музыка'), ['Zvezda', 'Bridge'])
+        self.assertEqual(self.r.names(), ['ТНТ', '2x2', 'Карусель', 'amedia', 'Zvezda', 'Bridge'])
 
     def test_duplicate_name_in_group_keeps_first_working(self):
         lists = {'rus.m3u': m3u(('Kanal', url('x')), ('Kanal', url('y')), ('Kanal', url('z')))}

@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Builds one checked IPTV playlist from Free-TV/IPTV country lists, grouped in Russian.
+"""Builds one checked IPTV playlist from Free-TV/IPTV and iptv-org country lists, grouped in Russian.
+
+Two-tier sources per country (30 countries):
+  Tier 1 (priority): Free-TV/IPTV curated national broadcasters.
+  Tier 2 (expansion): iptv-org/iptv country playlists, pre-ranked by popularity signals and capped
+                      before HTTP probing so CI finishes in a few minutes.
+
+Inside each country, channels are deduplicated by URL and normalized name, sorted so live
+(HTTP 200) and popular/curated channels appear first, and capped at MAX_CHANNELS_PER_COUNTRY.
 
 Two ways to run:
   build_playlist.py free-channels.m3u
@@ -12,7 +20,7 @@ Two ways to run:
       everything else in the blocklist, so the next CI runs skip it as well.
 
 Either way, if the new playlist would have more than 30% fewer channels than the existing one
-(Free-TV/IPTV or the network is down), nothing is written and the script exits with an error.
+(sources or the network are down), nothing is written and the script exits with an error.
 """
 import argparse
 import json
@@ -23,40 +31,45 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-BASE = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/'
-# (group shown in the player, list, optional filter on the source group-title)
+FREE_TV_BASE = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/'
+IPTV_ORG_BASE = 'https://iptv-org.github.io/iptv/countries/'
+BASE = FREE_TV_BASE
+
+# (group shown in the player, Free-TV playlist path or None, iptv-org country path or None)
+# An optional 4th element (compiled regex) filters entries by their source group-title.
 SOURCES = [
-    ('Россия', 'playlist_russia.m3u8', None),
-    ('Беларусь', 'playlist_belarus.m3u8', None),
-    ('Казахстан', 'playlist_kazakhstan.m3u8', None),
-    ('Сербия', 'playlist_serbia.m3u8', None),
-    ('Босния и Герцеговина', 'playlist_bosnia_and_herzegovina.m3u8', None),
-    ('США', 'playlist_usa.m3u8', None),
-    ('Великобритания', 'playlist_uk.m3u8', None),
-    ('Германия', 'playlist_germany.m3u8', None),
-    ('Франция', 'playlist_france.m3u8', None),
-    ('Италия', 'playlist_italy.m3u8', None),
-    ('Испания', 'playlist_spain.m3u8', None),
-    ('Турция', 'playlist_turkey.m3u8', None),
-    ('Польша', 'playlist_poland.m3u8', None),
-    ('Нидерланды', 'playlist_netherlands.m3u8', None),
-    ('Швейцария', 'playlist_switzerland.m3u8', None),
-    ('Австрия', 'playlist_austria.m3u8', None),
-    ('Чехия', 'playlist_czech_republic.m3u8', None),
-    ('Греция', 'playlist_greece.m3u8', None),
-    ('Португалия', 'playlist_portugal.m3u8', None),
-    ('Швеция', 'playlist_sweden.m3u8', None),
-    ('Норвегия', 'playlist_norway.m3u8', None),
-    ('Канада', 'playlist_canada.m3u8', None),
-    ('Австралия', 'playlist_australia.m3u8', None),
-    ('Бразилия', 'playlist_brazil.m3u8', None),
-    ('Аргентина', 'playlist_argentina.m3u8', None),
-    ('Япония', 'playlist_japan.m3u8', None),
-    ('Южная Корея', 'playlist_korea.m3u8', None),
-    ('Индия', 'playlist_india.m3u8', None),
-    ('Китай', 'playlist_china.m3u8', None),
-    ('ОАЭ', 'playlist_united_arab_emirates.m3u8', None),
+    ('Россия', 'playlist_russia.m3u8', 'ru.m3u'),
+    ('Беларусь', 'playlist_belarus.m3u8', 'by.m3u'),
+    ('Казахстан', 'playlist_kazakhstan.m3u8', 'kz.m3u'),
+    ('Сербия', 'playlist_serbia.m3u8', 'rs.m3u'),
+    ('Босния и Герцеговина', 'playlist_bosnia_and_herzegovina.m3u8', 'ba.m3u'),
+    ('США', 'playlist_usa.m3u8', 'us.m3u'),
+    ('Великобритания', 'playlist_uk.m3u8', 'uk.m3u'),
+    ('Германия', 'playlist_germany.m3u8', 'de.m3u'),
+    ('Франция', 'playlist_france.m3u8', 'fr.m3u'),
+    ('Италия', 'playlist_italy.m3u8', 'it.m3u'),
+    ('Испания', 'playlist_spain.m3u8', 'es.m3u'),
+    ('Турция', 'playlist_turkey.m3u8', 'tr.m3u'),
+    ('Польша', 'playlist_poland.m3u8', 'pl.m3u'),
+    ('Нидерланды', 'playlist_netherlands.m3u8', 'nl.m3u'),
+    ('Швейцария', 'playlist_switzerland.m3u8', 'ch.m3u'),
+    ('Австрия', 'playlist_austria.m3u8', 'at.m3u'),
+    ('Чехия', 'playlist_czech_republic.m3u8', 'cz.m3u'),
+    ('Греция', 'playlist_greece.m3u8', 'gr.m3u'),
+    ('Португалия', 'playlist_portugal.m3u8', 'pt.m3u'),
+    ('Швеция', 'playlist_sweden.m3u8', 'se.m3u'),
+    ('Норвегия', 'playlist_norway.m3u8', 'no.m3u'),
+    ('Канада', 'playlist_canada.m3u8', 'ca.m3u'),
+    ('Австралия', 'playlist_australia.m3u8', 'au.m3u'),
+    ('Бразилия', 'playlist_brazil.m3u8', 'br.m3u'),
+    ('Аргентина', 'playlist_argentina.m3u8', 'ar.m3u'),
+    ('Япония', 'playlist_japan.m3u8', 'jp.m3u'),
+    ('Южная Корея', 'playlist_korea.m3u8', 'kr.m3u'),
+    ('Индия', 'playlist_india.m3u8', 'in.m3u'),
+    ('Китай', 'playlist_china.m3u8', 'cn.m3u'),
+    ('ОАЭ', 'playlist_united_arab_emirates.m3u8', 'ae.m3u'),
 ]
+
 # Redirectors to Pluto TV, Plex and Samsung TV Plus: these services refuse viewers in Russia.
 EXCLUDED_HOSTS = {'jmp2.uk'}
 UA = 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
@@ -69,10 +82,31 @@ EPG_URL = 'https://epg.kanya.io/us/guide.xml.gz'
 MAX_FAILS = 3
 # Refuse to replace a playlist that would lose more than this share of its channels.
 MAX_SHRINK = 0.30
+# Pre-check cap on iptv-org candidates per country (keeps CI fast on huge lists like US/IN).
+MAX_IPTV_ORG_CANDIDATES = 160
+# Post-check cap on kept channels per country (keeps M3U fast on low-RAM Android TV boxes).
+MAX_CHANNELS_PER_COUNTRY = 100
+# Stream probing concurrency and timeout.
+PROBE_TIMEOUT = 6
+FIRST_PASS_WORKERS = 96
+RETRY_WORKERS = 48
+
+PRIMARY_CATEGORIES = frozenset({
+    'general', 'entertainment', 'movies', 'sports', 'news',
+    'kids', 'series', 'documentary', 'music', 'comedy',
+})
+NICHE_CATEGORIES = frozenset({
+    'education', 'lifestyle', 'culture', 'business', 'travel', 'science',
+    'animation', 'auto', 'classic', 'cooking', 'family', 'outdoor', 'relax', 'weather',
+})
+LOW_CATEGORIES = frozenset({'shop', 'religious', 'legislative', 'undefined', ''})
 
 
-def fetch(path):
-    with urllib.request.urlopen(BASE + path, timeout=60) as r:
+def fetch(url):
+    if not url.startswith(('http://', 'https://')):
+        url = BASE + url
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
         return r.read().decode('utf-8', 'replace')
 
 
@@ -101,6 +135,89 @@ def channel_name(info):
     return m.group(1).strip() if m else ''
 
 
+def normalize_name(name):
+    """Canonical channel name for intra-country deduplication (strips quality/geo badges)."""
+    s = re.sub(r'\[[^\]]*\]', ' ', name)
+    s = re.sub(r'\((?:\d{3,4}p|f?hd|sd|uhd|4k)\)', ' ', s, flags=re.I)
+    s = re.sub(r'[ⒼⓎⓈⓍⓇ]', ' ', s)
+    cleaned = re.sub(r'\b(?:f?hd|uhd|sd|4k)\b', ' ', s, flags=re.I)
+    cleaned = ' '.join(cleaned.split()).casefold()
+    return cleaned or ' '.join(s.split()).casefold()
+
+
+def tag_rank(name):
+    """0: clean 24/7 global, 1: [Not 24/7], 2: [Geo-blocked]."""
+    low = name.lower()
+    if '[geo-blocked]' in low:
+        return 2
+    if '[not 24/7]' in low:
+        return 1
+    return 0
+
+
+def category_rank(info):
+    """0: main TV genres, 1: niche genres, 2: shop/religious/legislative/undefined."""
+    m = re.search(r'group-title="([^"]*)"', info)
+    if not m or not m.group(1).strip():
+        return 2
+    cats = [c.strip().lower() for c in m.group(1).split(';') if c.strip()]
+    if not cats:
+        return 2
+    if any(c in ('shop', 'religious', 'legislative') for c in cats):
+        return 2
+    best = 2
+    for c in cats:
+        if c in PRIMARY_CATEGORIES:
+            return 0
+        if c in NICHE_CATEGORIES or c not in LOW_CATEGORIES:
+            best = min(best, 1)
+    return best
+
+
+def meta_rank(info):
+    """0: has both tvg-id and tvg-logo, 1: one of them, 2: neither."""
+    has_id = bool(re.search(r'tvg-id="[^"]+"', info))
+    has_logo = bool(re.search(r'tvg-logo="[^"]+"', info))
+    if has_id and has_logo:
+        return 0
+    if has_id or has_logo:
+        return 1
+    return 2
+
+
+def resolution_rank(name):
+    """0: 4K/2160p, 1: 1080p/FHD, 2: 720p/HD, 3: SD or unspecified."""
+    m = re.search(r'\((\d{3,4})p\)', name, flags=re.I)
+    if m:
+        h = int(m.group(1))
+        if h >= 2160:
+            return 0
+        if h >= 1080:
+            return 1
+        if h >= 720:
+            return 2
+        return 3
+    if re.search(r'\b(?:4k|uhd)\b', name, flags=re.I):
+        return 0
+    if re.search(r'\bfhd\b', name, flags=re.I):
+        return 1
+    if re.search(r'\bhd\b', name, flags=re.I):
+        return 2
+    return 3
+
+
+def priority_key(tier, info, index):
+    """Deterministic popularity key (lower = higher priority).
+
+    Tier 0 (Free-TV/IPTV curated lists) preserves its curated broadcaster order and always
+    ranks ahead of Tier 1 (raw iptv-org). Tier 1 is ranked by tags, genre, metadata, resolution.
+    """
+    if tier == 0:
+        return (0, 0, 0, 0, 0, index)
+    name = channel_name(info)
+    return (1, tag_rank(name), category_rank(info), meta_rank(info), resolution_rank(name), index)
+
+
 def status(item):
     """'ok', 'geo' (refused, maybe only for this location) or 'dead'."""
     _, opts, url = item
@@ -111,7 +228,7 @@ def status(item):
             headers['User-Agent' if m.group(1) == 'user-agent' else 'Referer'] = m.group(2)
     try:
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as r:
             if r.status != 200:
                 return 'dead'
             head = r.read(2048)
@@ -128,11 +245,14 @@ def status(item):
 def check_all(items):
     """{url: status}; a stream that fails is retried once with fewer parallel requests."""
     urls = list(items)
-    with ThreadPoolExecutor(64) as pool:
+    if not urls:
+        return {}
+    with ThreadPoolExecutor(FIRST_PASS_WORKERS) as pool:
         res = dict(zip(urls, pool.map(lambda u: status(items[u]), urls)))
     again = [u for u, s in res.items() if s != 'ok']
-    with ThreadPoolExecutor(12) as pool:
-        res.update(zip(again, pool.map(lambda u: status(items[u]), again)))
+    if again:
+        with ThreadPoolExecutor(RETRY_WORKERS) as pool:
+            res.update(zip(again, pool.map(lambda u: status(items[u]), again)))
     return res
 
 
@@ -186,27 +306,53 @@ def update_fails(results, keep, state, known, max_fails=MAX_FAILS):
     return new
 
 
-def select(groups, results, allowed, keep):
-    """[(group, info, opts, url)] to publish: groups in SOURCES order, channels sorted by name.
+def _avail_rank(st, keep):
+    if st == 'ok':
+        return 0
+    if st == 'geo' and 'geo' in keep:
+        return 1
+    return 2
 
-    groups: (group, info, opts, url) in source order; allowed: URLs that may be published.
-    A URL is listed once per group. When one name occurs more than once in a group, the first
-    stream that answered in this run wins, otherwise the first one kept by the grace period.
+
+def select(groups, results, allowed, keep, max_per_country=None):
+    """[(group, info, opts, url)] to publish: groups in SOURCES order, popular & live first.
+
+    groups: (group, info, opts, url[, tier]) in source order; allowed: URLs that may be published.
+    A URL is listed once per group. When one normalized channel name occurs more than once in a
+    group, the best version wins (HTTP 200 > geo > grace, then Free-TV > iptv-org, then metadata
+    and resolution). Each group is capped at max_per_country channels.
     """
+    if max_per_country is None:
+        max_per_country = MAX_CHANNELS_PER_COUNTRY
     best, seen = {}, set()
-    for i, (group, info, opts, url) in enumerate(groups):
+    for i, item in enumerate(groups):
+        group, info, opts, url = item[0], item[1], item[2], item[3]
+        tier = item[4] if len(item) > 4 else 0
         if url not in allowed or (group, url) in seen:
             continue
         seen.add((group, url))
-        name = channel_name(info)
-        key = (group, ' '.join(name.split()).casefold() or url)
-        rank = 0 if results.get(url) in keep else 1
+        norm = normalize_name(channel_name(info)) or url
+        key = (group, norm)
+        rank = (_avail_rank(results.get(url), keep), priority_key(tier, info, i))
         if key not in best or rank < best[key][0]:
-            best[key] = (rank, name.casefold(), i, (group, info, opts, url))
-    order = list(dict.fromkeys(g for g, _, _ in SOURCES))
-    order += sorted({g for g, _ in best} - set(order))
-    picked = sorted(best.values(), key=lambda b: (order.index(b[3][0]), b[1], b[2]))
-    return [b[3] for b in picked]
+            best[key] = (rank, (group, info, opts, url))
+
+    by_group = {}
+    for rank, rec in best.values():
+        by_group.setdefault(rec[0], []).append((rank, rec))
+
+    order = list(dict.fromkeys(s[0] for s in SOURCES))
+    order += sorted(set(by_group) - set(order))
+
+    out = []
+    for g in order:
+        if g not in by_group:
+            continue
+        picked = sorted(by_group[g], key=lambda x: x[0])
+        if max_per_country is not None:
+            picked = picked[:max_per_country]
+        out.extend(rec for _, rec in picked)
+    return out
 
 
 def too_small(old_count, new_count, max_shrink=MAX_SHRINK):
@@ -224,6 +370,47 @@ def write_file(path, text):
     os.replace(tmp, path)
 
 
+def _filter_entries(raw_entries, only, blocked, seen_urls):
+    out = []
+    for info, opts, url in raw_entries:
+        src = re.search(r'group-title="([^"]*)"', info)
+        if only and not (src and only.search(src.group(1))):
+            continue
+        if host(url) in EXCLUDED_HOSTS or url in blocked or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        out.append((info, opts, url))
+    return out
+
+
+def collect_candidates(blocked, max_iptv_org=None):
+    """Fetches both tiers for every country in SOURCES and returns [(group, info, opts, url, tier)]."""
+    if max_iptv_org is None:
+        max_iptv_org = MAX_IPTV_ORG_CANDIDATES
+    groups = []
+    for src in SOURCES:
+        group = src[0]
+        ftv_path = src[1]
+        iptv_path = src[2] if len(src) > 2 else None
+        only = src[3] if len(src) > 3 else None
+        seen_urls = set()
+
+        if ftv_path:
+            ftv_url = ftv_path if ftv_path.startswith(('http://', 'https://')) else FREE_TV_BASE + ftv_path
+            for info, opts, url in _filter_entries(entries(fetch(ftv_url)), only, blocked, seen_urls):
+                groups.append((group, info, opts, url, 0))
+
+        if iptv_path:
+            iptv_url = iptv_path if iptv_path.startswith(('http://', 'https://')) else IPTV_ORG_BASE + iptv_path
+            cand = _filter_entries(entries(fetch(iptv_url)), only, blocked, seen_urls)
+            ranked = sorted(enumerate(cand), key=lambda x: priority_key(1, x[1][0], x[0]))
+            if max_iptv_org is not None:
+                ranked = ranked[:max_iptv_org]
+            for _, (info, opts, url) in ranked:
+                groups.append((group, info, opts, url, 1))
+    return groups
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out', help='playlist to write')
@@ -239,15 +426,7 @@ def main(argv=None):
     state_path = args.state or os.path.join(os.path.dirname(args.out), 'state', 'fails.json')
 
     blocked = read_blocklist(args.blocklist) if not args.strict else set()
-    groups = []   # (group, info, opts, url)
-    for group, path, only in SOURCES:
-        for info, opts, url in entries(fetch(path)):
-            src = re.search(r'group-title="([^"]*)"', info)
-            if only and not (src and only.search(src.group(1))):
-                continue
-            if host(url) in EXCLUDED_HOSTS or url in blocked:
-                continue
-            groups.append((group, info, opts, url))
+    groups = collect_candidates(blocked)
     items = {g[3]: (None, g[2], g[3]) for g in groups}
     print('checking %d unique streams…' % len(items), flush=True)
     res = check_all(items)
@@ -271,7 +450,7 @@ def main(argv=None):
 
     if too_small(old_count, len(kept), args.max_shrink):
         msg = ('new playlist has %d channels, the old one %d (more than %d%% fewer); '
-               'kept the old playlist. Check Free-TV/IPTV and the network, or rerun with --max-shrink 1 '
+               'kept the old playlist. Check upstream lists and the network, or rerun with --max-shrink 1 '
                'if the drop is expected.' % (len(kept), old_count, round(args.max_shrink * 100)))
         if os.environ.get('GITHUB_ACTIONS') == 'true':
             print('::error title=Playlist not updated::' + msg.replace('%', '%25'), flush=True)
@@ -299,7 +478,7 @@ def main(argv=None):
         print('failing but kept for now: %d, dropped after %d failed runs: %d, new failing not added: %d'
               % (len(grace), MAX_FAILS, len(failing - grace - new), len(new)))
     print('channels: %d (before: %d)' % (len(kept), old_count))
-    for group in dict.fromkeys(g for g, _, _ in SOURCES):
+    for group in dict.fromkeys(s[0] for s in SOURCES):
         if group in counts:
             print('  %s: %d' % (group, counts.pop(group)))
 
