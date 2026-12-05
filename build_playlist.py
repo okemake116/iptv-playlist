@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds one checked IPTV playlist from iptv-org lists, grouped in Russian.
+"""Builds one checked IPTV playlist from Free-TV/IPTV country lists, grouped in Russian.
 
 Two ways to run:
   build_playlist.py free-channels.m3u
@@ -12,7 +12,7 @@ Two ways to run:
       everything else in the blocklist, so the next CI runs skip it as well.
 
 Either way, if the new playlist would have more than 30% fewer channels than the existing one
-(iptv-org or the network is down), nothing is written and the script exits with an error.
+(Free-TV/IPTV or the network is down), nothing is written and the script exits with an error.
 """
 import argparse
 import json
@@ -23,19 +23,39 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-BASE = 'https://iptv-org.github.io/iptv/'
+BASE = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/'
 # (group shown in the player, list, optional filter on the source group-title)
 SOURCES = [
-    ('Русские', 'languages/rus.m3u', None),
-    ('Сербия и Босния', 'countries/rs.m3u', None),
-    ('Сербия и Босния', 'countries/ba.m3u', None),
-    ('Сербия и Босния', 'languages/srp.m3u', None),
-    ('Сербия и Босния', 'languages/bos.m3u', None),
-    ('English (для изучения)', 'languages/eng.m3u', re.compile(r'Kids|Education|Documentary', re.I)),
-    ('Детские', 'categories/kids.m3u', None),
-    ('Обучающие', 'categories/education.m3u', None),
-    ('Познавательные', 'categories/documentary.m3u', None),
-    ('Музыка', 'categories/music.m3u', None),
+    ('Россия', 'playlist_russia.m3u8', None),
+    ('Беларусь', 'playlist_belarus.m3u8', None),
+    ('Казахстан', 'playlist_kazakhstan.m3u8', None),
+    ('Сербия', 'playlist_serbia.m3u8', None),
+    ('Босния и Герцеговина', 'playlist_bosnia_and_herzegovina.m3u8', None),
+    ('США', 'playlist_usa.m3u8', None),
+    ('Великобритания', 'playlist_uk.m3u8', None),
+    ('Германия', 'playlist_germany.m3u8', None),
+    ('Франция', 'playlist_france.m3u8', None),
+    ('Италия', 'playlist_italy.m3u8', None),
+    ('Испания', 'playlist_spain.m3u8', None),
+    ('Турция', 'playlist_turkey.m3u8', None),
+    ('Польша', 'playlist_poland.m3u8', None),
+    ('Нидерланды', 'playlist_netherlands.m3u8', None),
+    ('Швейцария', 'playlist_switzerland.m3u8', None),
+    ('Австрия', 'playlist_austria.m3u8', None),
+    ('Чехия', 'playlist_czech_republic.m3u8', None),
+    ('Греция', 'playlist_greece.m3u8', None),
+    ('Португалия', 'playlist_portugal.m3u8', None),
+    ('Швеция', 'playlist_sweden.m3u8', None),
+    ('Норвегия', 'playlist_norway.m3u8', None),
+    ('Канада', 'playlist_canada.m3u8', None),
+    ('Австралия', 'playlist_australia.m3u8', None),
+    ('Бразилия', 'playlist_brazil.m3u8', None),
+    ('Аргентина', 'playlist_argentina.m3u8', None),
+    ('Япония', 'playlist_japan.m3u8', None),
+    ('Южная Корея', 'playlist_korea.m3u8', None),
+    ('Индия', 'playlist_india.m3u8', None),
+    ('Китай', 'playlist_china.m3u8', None),
+    ('ОАЭ', 'playlist_united_arab_emirates.m3u8', None),
 ]
 # Redirectors to Pluto TV, Plex and Samsung TV Plus: these services refuse viewers in Russia.
 EXCLUDED_HOSTS = {'jmp2.uk'}
@@ -251,7 +271,7 @@ def main(argv=None):
 
     if too_small(old_count, len(kept), args.max_shrink):
         msg = ('new playlist has %d channels, the old one %d (more than %d%% fewer); '
-               'kept the old playlist. Check iptv-org and the network, or rerun with --max-shrink 1 '
+               'kept the old playlist. Check Free-TV/IPTV and the network, or rerun with --max-shrink 1 '
                'if the drop is expected.' % (len(kept), old_count, round(args.max_shrink * 100)))
         if os.environ.get('GITHUB_ACTIONS') == 'true':
             print('::error title=Playlist not updated::' + msg.replace('%', '%25'), flush=True)

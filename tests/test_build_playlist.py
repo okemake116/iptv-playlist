@@ -589,8 +589,8 @@ class MainTest(unittest.TestCase):
 
     def test_group_title_is_rewritten(self):
         # Inside a group channels are sorted by name (casefold), so Latin names come first.
-        lists = {'languages/rus.m3u': m3u(
-            ['#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="General",Первый (576p)',
+        lists = {'playlist_russia.m3u8': m3u(
+            ['#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="Russia",Первый (576p)',
              'http://one.example/live.m3u8'],
             ['#EXTINF:-1 tvg-id="Two.ru@SD" group-title="News;Movies",Two',
              'http://two.example/live.m3u8'],
@@ -600,29 +600,29 @@ class MainTest(unittest.TestCase):
         playlist, _, _ = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 tvg-id="Three.ru@SD" group-title="Русские",Three\n'
+                         '#EXTINF:-1 tvg-id="Three.ru@SD" group-title="Россия",Three\n'
                          'http://three.example/live.m3u8\n'
-                         '#EXTINF:-1 tvg-id="Two.ru@SD" group-title="Русские",Two\n'
+                         '#EXTINF:-1 tvg-id="Two.ru@SD" group-title="Россия",Two\n'
                          'http://two.example/live.m3u8\n'
-                         '#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="Русские",Первый (576p)\n'
+                         '#EXTINF:-1 tvg-id="One.ru@SD" tvg-logo="https://i.example/1.png" group-title="Россия",Первый (576p)\n'
                          'http://one.example/live.m3u8\n')
 
     def test_group_title_is_added_when_missing(self):
-        lists = {'categories/music.m3u': m3u(
-            ['#EXTINF:-1 tvg-id="A.rs",A', 'http://a.example/a.m3u8'],
+        lists = {'playlist_italy.m3u8': m3u(
+            ['#EXTINF:-1 tvg-id="A.it",A', 'http://a.example/a.m3u8'],
             ['#EXTINF:-1,B', 'http://b.example/b.m3u8'],
         )}
         playlist, _, _ = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Музыка" tvg-id="A.rs",A\n'
+                         '#EXTINF:-1 group-title="Италия" tvg-id="A.it",A\n'
                          'http://a.example/a.m3u8\n'
-                         '#EXTINF:-1 group-title="Музыка",B\n'
+                         '#EXTINF:-1 group-title="Италия",B\n'
                          'http://b.example/b.m3u8\n')
 
     def test_options_are_kept_and_used_for_the_check(self):
-        lists = {'languages/rus.m3u': m3u(
-            ['#EXTINF:-1 tvg-id="Ref.ru" http-referrer="https://ref.example/" group-title="General",Ref',
+        lists = {'playlist_russia.m3u8': m3u(
+            ['#EXTINF:-1 tvg-id="Ref.ru" http-referrer="https://ref.example/" group-title="Russia",Ref',
              '#EXTVLCOPT:http-user-agent=Agent/1.0',
              '#EXTVLCOPT:http-referrer=https://ref.example/',
              'http://ref.example/live.m3u8'],
@@ -630,7 +630,7 @@ class MainTest(unittest.TestCase):
         playlist, _, _ = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 tvg-id="Ref.ru" http-referrer="https://ref.example/" group-title="Русские",Ref\n'
+                         '#EXTINF:-1 tvg-id="Ref.ru" http-referrer="https://ref.example/" group-title="Россия",Ref\n'
                          '#EXTVLCOPT:http-user-agent=Agent/1.0\n'
                          '#EXTVLCOPT:http-referrer=https://ref.example/\n'
                          'http://ref.example/live.m3u8\n')
@@ -640,81 +640,82 @@ class MainTest(unittest.TestCase):
     def test_duplicates_inside_a_group_are_dropped(self):
         same = 'http://serbia.example/rts1.m3u8'
         lists = {
-            # The same stream in two lists of the same output group, and twice in one list.
-            'countries/rs.m3u': m3u(['#EXTINF:-1 group-title="General",RTS 1', same],
-                                    ['#EXTINF:-1 group-title="General",RTS 1 copy', same]),
-            'languages/srp.m3u': m3u(['#EXTINF:-1 group-title="News",RTS 1 (srp)', same],
-                                     ['#EXTINF:-1 group-title="News",RTS 2', 'http://serbia.example/rts2.m3u8']),
+            # The same stream twice in one list of the same output group.
+            'playlist_serbia.m3u8': m3u(['#EXTINF:-1 group-title="Serbia",RTS 1', same],
+                                        ['#EXTINF:-1 group-title="Serbia",RTS 1 copy', same],
+                                        ['#EXTINF:-1 group-title="Serbia",RTS 2', 'http://serbia.example/rts2.m3u8']),
             # The same stream in another output group is kept there as well.
-            'categories/music.m3u': m3u(['#EXTINF:-1 group-title="Music",RTS 1 music', same]),
+            'playlist_bosnia_and_herzegovina.m3u8': m3u(['#EXTINF:-1 group-title="Bosnia",RTS 1 BA', same]),
         }
         playlist, out, checked = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Сербия и Босния",RTS 1\n'
+                         '#EXTINF:-1 group-title="Сербия",RTS 1\n'
                          + same + '\n'
-                         '#EXTINF:-1 group-title="Сербия и Босния",RTS 2\n'
+                         '#EXTINF:-1 group-title="Сербия",RTS 2\n'
                          'http://serbia.example/rts2.m3u8\n'
-                         '#EXTINF:-1 group-title="Музыка",RTS 1 music\n'
+                         '#EXTINF:-1 group-title="Босния и Герцеговина",RTS 1 BA\n'
                          + same + '\n')
         # Each unique URL is checked once.
         self.assertEqual(len(self.checked_items), 2)
         self.assertEqual(checked, [same, 'http://serbia.example/rts2.m3u8'])
         self.assertIn('checking 2 unique streams', out)
-        self.assertIn('  Сербия и Босния: 2\n', out)
-        self.assertIn('  Музыка: 1\n', out)
+        self.assertIn('  Сербия: 2\n', out)
+        self.assertIn('  Босния и Герцеговина: 1\n', out)
 
-    def test_english_list_is_filtered_by_source_group(self):
-        lists = {'languages/eng.m3u': m3u(
+    def test_source_group_filter(self):
+        custom_sources = [('Filtered', 'filtered.m3u8', bp.re.compile(r'Kids|Education|Documentary', bp.re.I))]
+        lists = {'filtered.m3u8': m3u(
             ['#EXTINF:-1 group-title="Kids",Kids', 'http://en.example/kids.m3u8'],
             ['#EXTINF:-1 group-title="Animation;Education",Edu', 'http://en.example/edu.m3u8'],
             ['#EXTINF:-1 group-title="documentary",Doc', 'http://en.example/doc.m3u8'],
             ['#EXTINF:-1 group-title="News",News', 'http://en.example/news.m3u8'],
             ['#EXTINF:-1 tvg-id="NoGroup.us",No group', 'http://en.example/nogroup.m3u8'],
         )}
-        playlist, _, checked = self.run_main(lists)
+        with mock.patch.object(bp, 'SOURCES', custom_sources):
+            playlist, _, checked = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="English (для изучения)",Doc\n'
+                         '#EXTINF:-1 group-title="Filtered",Doc\n'
                          'http://en.example/doc.m3u8\n'
-                         '#EXTINF:-1 group-title="English (для изучения)",Edu\n'
+                         '#EXTINF:-1 group-title="Filtered",Edu\n'
                          'http://en.example/edu.m3u8\n'
-                         '#EXTINF:-1 group-title="English (для изучения)",Kids\n'
+                         '#EXTINF:-1 group-title="Filtered",Kids\n'
                          'http://en.example/kids.m3u8\n')
         self.assertNotIn('http://en.example/news.m3u8', checked)
         self.assertNotIn('http://en.example/nogroup.m3u8', checked)
 
     def test_excluded_hosts_and_blocklist_are_skipped(self):
-        lists = {'categories/kids.m3u': m3u(
-            ['#EXTINF:-1 group-title="Kids",Pluto', 'https://jmp2.uk/plu-5ca525b650be2571e3943c63.m3u8'],
-            ['#EXTINF:-1 group-title="Kids",Samsung', 'HTTPS://JMP2.UK:443/sam-GBBD8000016N.m3u8'],
-            ['#EXTINF:-1 group-title="Kids",Blocked', 'http://blocked.example/a.m3u8'],
-            ['#EXTINF:-1 group-title="Kids",Fine', 'http://fine.example/a.m3u8'],
+        lists = {'playlist_usa.m3u8': m3u(
+            ['#EXTINF:-1 group-title="USA",Pluto', 'https://jmp2.uk/plu-5ca525b650be2571e3943c63.m3u8'],
+            ['#EXTINF:-1 group-title="USA",Samsung', 'HTTPS://JMP2.UK:443/sam-GBBD8000016N.m3u8'],
+            ['#EXTINF:-1 group-title="USA",Blocked', 'http://blocked.example/a.m3u8'],
+            ['#EXTINF:-1 group-title="USA",Fine', 'http://fine.example/a.m3u8'],
         )}
         playlist, _, checked = self.run_main(lists, blocked=['http://blocked.example/a.m3u8'])
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Детские",Fine\n'
+                         '#EXTINF:-1 group-title="США",Fine\n'
                          'http://fine.example/a.m3u8\n')
         self.assertEqual(checked, ['http://fine.example/a.m3u8'])
 
     def test_strict_mode_ignores_blocklist_but_not_excluded_hosts(self):
-        lists = {'categories/kids.m3u': m3u(
-            ['#EXTINF:-1 group-title="Kids",Pluto', 'https://jmp2.uk/plu-1.m3u8'],
-            ['#EXTINF:-1 group-title="Kids",Blocked', 'http://blocked.example/a.m3u8'],
+        lists = {'playlist_usa.m3u8': m3u(
+            ['#EXTINF:-1 group-title="USA",Pluto', 'https://jmp2.uk/plu-1.m3u8'],
+            ['#EXTINF:-1 group-title="USA",Blocked', 'http://blocked.example/a.m3u8'],
         )}
         playlist, _, checked = self.run_main(lists, args=['--strict'], blocked=['http://blocked.example/a.m3u8'])
         self.assertEqual(checked, ['http://blocked.example/a.m3u8'])
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Детские",Blocked\n'
+                         '#EXTINF:-1 group-title="США",Blocked\n'
                          'http://blocked.example/a.m3u8\n')
 
-    STATUS_LISTS = {'categories/education.m3u': m3u(
-        ['#EXTINF:-1 group-title="Education",Ok', 'http://ok.example/a.m3u8'],
-        ['#EXTINF:-1 group-title="Education",Geo', 'http://geo.example/a.m3u8'],
-        ['#EXTINF:-1 group-title="Education",Dead', 'http://dead.example/a.m3u8'],
-        ['#EXTINF:-1 group-title="Education",Geo 2', 'http://geo2.example/a.m3u8'],
+    STATUS_LISTS = {'playlist_germany.m3u8': m3u(
+        ['#EXTINF:-1 group-title="Germany",Ok', 'http://ok.example/a.m3u8'],
+        ['#EXTINF:-1 group-title="Germany",Geo', 'http://geo.example/a.m3u8'],
+        ['#EXTINF:-1 group-title="Germany",Dead', 'http://dead.example/a.m3u8'],
+        ['#EXTINF:-1 group-title="Germany",Geo 2', 'http://geo2.example/a.m3u8'],
     )}
     STATUSES = {'http://ok.example/a.m3u8': 'ok', 'http://geo.example/a.m3u8': 'geo',
                 'http://dead.example/a.m3u8': 'dead', 'http://geo2.example/a.m3u8': 'geo'}
@@ -723,22 +724,22 @@ class MainTest(unittest.TestCase):
         playlist, out, _ = self.run_main(self.STATUS_LISTS, self.STATUSES)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Обучающие",Geo\n'
+                         '#EXTINF:-1 group-title="Германия",Geo\n'
                          'http://geo.example/a.m3u8\n'
-                         '#EXTINF:-1 group-title="Обучающие",Geo 2\n'
+                         '#EXTINF:-1 group-title="Германия",Geo 2\n'
                          'http://geo2.example/a.m3u8\n'
-                         '#EXTINF:-1 group-title="Обучающие",Ok\n'
+                         '#EXTINF:-1 group-title="Германия",Ok\n'
                          'http://ok.example/a.m3u8\n')
         self.assertIn('ok 1, geo 2, dead 1 of 4 unique', out)
-        self.assertIn('  Обучающие: 3\n', out)
+        self.assertIn('  Германия: 3\n', out)
 
     def test_strict_mode_keeps_only_ok(self):
         playlist, out, _ = self.run_main(self.STATUS_LISTS, self.STATUSES, args=['--strict'])
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Обучающие",Ok\n'
+                         '#EXTINF:-1 group-title="Германия",Ok\n'
                          'http://ok.example/a.m3u8\n')
-        self.assertIn('  Обучающие: 1\n', out)
+        self.assertIn('  Германия: 1\n', out)
 
     def test_write_blocklist(self):
         path = os.path.join(self.tmp.name, 'new-blocklist.txt')
@@ -764,21 +765,21 @@ class MainTest(unittest.TestCase):
 
     def test_groups_follow_sources_order(self):
         lists = {
-            'categories/music.m3u': m3u(['#EXTINF:-1 group-title="Music",M', 'http://m.example/a.m3u8']),
-            'languages/rus.m3u': m3u(['#EXTINF:-1 group-title="General",R', 'http://r.example/a.m3u8']),
-            'languages/bos.m3u': m3u(['#EXTINF:-1 group-title="General",B', 'http://b.example/a.m3u8']),
+            'playlist_italy.m3u8': m3u(['#EXTINF:-1 group-title="Italy",I', 'http://i.example/a.m3u8']),
+            'playlist_russia.m3u8': m3u(['#EXTINF:-1 group-title="Russia",R', 'http://r.example/a.m3u8']),
+            'playlist_bosnia_and_herzegovina.m3u8': m3u(['#EXTINF:-1 group-title="Bosnia",B', 'http://b.example/a.m3u8']),
         }
         playlist, out, _ = self.run_main(lists)
         self.assertEqual(playlist,
                          HEADER +
-                         '#EXTINF:-1 group-title="Русские",R\n'
+                         '#EXTINF:-1 group-title="Россия",R\n'
                          'http://r.example/a.m3u8\n'
-                         '#EXTINF:-1 group-title="Сербия и Босния",B\n'
+                         '#EXTINF:-1 group-title="Босния и Герцеговина",B\n'
                          'http://b.example/a.m3u8\n'
-                         '#EXTINF:-1 group-title="Музыка",M\n'
-                         'http://m.example/a.m3u8\n')
-        self.assertLess(out.index('Русские: 1'), out.index('Сербия и Босния: 1'))
-        self.assertLess(out.index('Сербия и Босния: 1'), out.index('Музыка: 1'))
+                         '#EXTINF:-1 group-title="Италия",I\n'
+                         'http://i.example/a.m3u8\n')
+        self.assertLess(out.index('Россия: 1'), out.index('Босния и Герцеговина: 1'))
+        self.assertLess(out.index('Босния и Герцеговина: 1'), out.index('Италия: 1'))
 
 
 if __name__ == '__main__':
